@@ -1,4 +1,4 @@
-# MushroomRobot
+# MushRobot
 
 I’m building a mushroom harvesting simulation to simulate engineering problems that could arise from the work the company 4AG Robotics does. For example, when several mushrooms grow tightly together, how can a robot find a point on one cap and reach it without disturbing its neighbours?
 
