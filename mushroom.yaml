@@ -1,0 +1,8 @@
+path: "/Users/esheanarumainathan/Projects/MushroomRobot/data/m18k"
+train: train/images
+val: valid/images
+test: test/images
+
+names:
+  0: Brown Button
+  1: White Button
