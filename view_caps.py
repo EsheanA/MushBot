@@ -159,7 +159,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
     scene = args.scene
     if scene is None:
-        scenes = sorted({p.parent for p in Path('runs/part23/predictions').glob('*/cap_*.npz')})
+        scenes = sorted({p.parent for p in Path('runs/connected/predictions').glob('*/cap_*.npz')})
         if len(scenes) != 1:
             parser.error('Specify one scene folder containing cap_*.npz')
         scene = scenes[0]

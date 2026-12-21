@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
+from perception.components import largest_component
 from perception.cloud import deproject, estimate_normal
 from perception.outlier import remove_outliers
 from planning.poses import grasp_poses, transform, transform_points
@@ -42,7 +43,7 @@ def main():
     parser.add_argument("--device", default="mps")
     parser.add_argument("--camera", nargs=5, type=float, metavar=("FX","FY","CX","CY","MM_PER_UNIT"))
     parser.add_argument("--height", type=float, default=300., help="Simulated camera height in mm")
-    parser.add_argument("--out", type=Path, default=Path("runs/part23"))
+    parser.add_argument("--out", type=Path, default=Path("runs/connected"))
     args = parser.parse_args()
     path = args.image or next(Path("data/m18k/valid/images").glob("1620_1680296295*.jpg"))
     rgb = np.asarray(Image.open(path).convert("RGB"))
@@ -63,6 +64,13 @@ def main():
             print(i, "Skipped small mask", len(raw))
             continue
         points, keep = remove_outliers(raw)
+        # Use the same row selection for geometry, colour and pixel coordinates.
+        connected = largest_component(pixels[keep])
+        keep[keep] = connected
+        points = raw[keep]
+        if len(points) < 100:
+            print(i, "Skipped small connected patch", len(points))
+            continue
         # A temporary sample on the visible surface, pending grasp planning.
         index = np.argmin(np.linalg.norm(points - points.mean(axis=0), axis=1))
         try:
