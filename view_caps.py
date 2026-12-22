@@ -1,4 +1,4 @@
-"""Render one Part 23 scene as an offline, standalone HTML viewer."""
+"""Inspect a filtered scene and its candidate suction contacts as an offline, standalone HTML viewer."""
 import argparse
 import base64
 import json
@@ -6,7 +6,10 @@ from pathlib import Path
 import numpy as np
 
 
-def load_scene(folder):
+from planning.candidates import generate_candidates
+
+
+def load_scene(folder, radius_mm=5.0, count=5, separation=15.0):
     caps = []
     for path in sorted(folder.glob('cap_*.npz')):
         with np.load(path) as data:
@@ -19,6 +22,7 @@ def load_scene(folder):
             packed = np.column_stack((xyz, data['rgb'])).astype('<f4')
             caps.append(dict(id=int(path.stem.split('_')[1]),
                              p=contact.tolist(), n=normal.tolist(),
+                             candidates=generate_candidates(data, radius_mm, count, separation),
                              points=base64.b64encode(packed.tobytes()).decode()))
     if not caps:
         raise SystemExit(f'No cap files found in {folder}')
@@ -42,13 +46,15 @@ small{display:block;margin-bottom:5px}footer{line-height:1.65}b{font-weight:550}
 </style>
 <main><header><h1>MushroomRobot / Cap geometry</h1><span id="counts"></span></header>
 <nav><select id="cap" aria-label="Selected mushroom"></select>
+<select id="candidate" aria-label="Contact candidate"></select>
 <label><input type="checkbox" id="solo"> Isolate</label>
-<label><input type="checkbox" id="arrows" checked> All normals</label>
+<label><input type="checkbox" id="arrows" checked> Other cap normals</label>
 <button id="topview">Overhead</button><button id="side">Side</button><button id="reset">Reset view</button></nav>
 <canvas aria-label="Rotatable 3D point cloud with contact points and normal vectors"></canvas>
 <div id="info" aria-live="polite"></div>
 <footer><span>Drag to orbit · Scroll to zoom · Click a cap to select</span>
 <span><b style="color:#66edd3">↑ Upward</b> &nbsp; <b style="color:#ff9475">↓ Downward</b> · Arrows overlaid for visibility</span></footer>
+<footer>Letters show sampling order. The ring shows the proposed cup rim. No collision or seal checks.</footer>
 <footer>World coordinates · Illustrative calibration · Arrows show outward normals, opposite the approach direction.</footer>
 </main>
 <script>
@@ -60,10 +66,20 @@ for(const cap of caps){
  cap.a=new Float32Array(Uint8Array.from(atob(cap.points),c=>c.charCodeAt(0)).buffer);
  delete cap.points;
  total+=cap.a.length/6;
- select.add(new Option('Cap '+cap.id+(cap.n[2]<0?' ↓':''),cap.id));
+ select.add(new Option('Cap '+cap.id+' · '+cap.candidates.length+' candidates',cap.id));
 }
 $('counts').textContent=caps.length+' caps · '+total.toLocaleString()+' points';
 select.value=String(caps.find(c=>c.id===4)?.id??caps[0].id);
+const candidate=$('candidate');
+const letter=i=>String.fromCharCode(65+i);
+function updateOptions(){
+ const cap=caps.find(c=>c.id===+select.value);
+ candidate.replaceChildren();
+ cap.candidates.forEach((q,i)=>candidate.add(new Option('Candidate '+letter(i),i)));
+ candidate.add(new Option(cap.candidates.length?'Centroid baseline':'No candidates · baseline only',-1));
+ candidate.value=cap.candidates.length?'0':'-1';
+}
+updateOptions();
 let yaw=0,pitch=0.93,zoom=1,drag=null,hit,frame=0;
 const fmt=(v,k)=>v.map(n=>n.toFixed(k)).join(', ');
 function draw(){
@@ -105,8 +121,7 @@ function draw(){
   }
  }
  ctx.putImageData(image,0,0);
- function arrow(cap){
-  const active=cap===chosen;
+ function arrow(cap,active=false){
   const [x,y]=project(cap.p);
   const length=Math.min(24,Math.min(W,H)*.19/scale);
   const [u,v]=project(cap.p.map((q,i)=>q+length*cap.n[i]));
@@ -124,15 +139,46 @@ function draw(){
   }
  }
  if(arrows.checked)for(const cap of list)if(cap!==chosen)arrow(cap);
- arrow(chosen);
- const angle=Math.acos(Math.max(-1,Math.min(1,chosen.n[2])))*180/Math.PI;
- const fields=[['Selected', 'Cap '+chosen.id],['Points',(chosen.a.length/6).toLocaleString()],['Contact XYZ (mm)',fmt(chosen.p,2)],['Normal XYZ',fmt(chosen.n,3)],['Tilt from +Z',angle.toFixed(1)+'°']];
+ const index=Number(candidate.value);
+ const target=chosen.candidates[index]??chosen;
+ if(index>=0){
+  // Project the circular rim using the gripper's local X and Y directions.
+  ctx.strokeStyle='#ffce73';ctx.lineWidth=2;ctx.beginPath();
+  for(let j=0;j<=64;j++){
+   const angle=2*Math.PI*j/64;
+   const rim=target.p.map((v,i)=>v+target.radius_mm*(
+    Math.cos(angle)*target.world_contact[i][0]+Math.sin(angle)*target.world_contact[i][1]));
+   const [x,y]=project(rim);
+   if(j===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
+  }
+  ctx.stroke();
+ }
+ arrow({...target,id:chosen.id+(index<0?'':letter(index))},true);
+ if(solo.checked){
+  chosen.candidates.forEach((q,i)=>{
+   if(i===index)return;
+   const [x,y]=project(q.p);
+   ctx.fillStyle='#ffce73';ctx.beginPath();ctx.arc(x,y,4,0,7);ctx.fill();
+   ctx.fillText(letter(i),x+6,y-5);
+  });
+ }
+ const angle=Math.acos(Math.max(-1,Math.min(1,target.n[2])))*180/Math.PI;
+ const fields=[['Selected', 'Cap '+chosen.id],['Points',(chosen.a.length/6).toLocaleString()],['Contact XYZ (mm)',fmt(target.p,2)],['Normal XYZ',fmt(target.n,3)],['Tilt from +Z',angle.toFixed(1)+'°']];
+ if(index>=0)fields.push(
+  ['Pixel (u, v)',target.uv.join(', ')],
+  ['Edge distance',target.edge_px.toFixed(1)+' px'],
+  ['Cup radius',target.radius_mm+' mm / '+target.radius_px.toFixed(1)+' px'],
+  ['PCA samples',target.neighbors],
+  ['RMS plane error',target.rms_mm.toFixed(3)+' mm']);
+ else fields.push(['Reference','Centroid baseline only']);
  $('info').innerHTML=fields.map(([k,v])=>'<div><small>'+k+'</small>'+v+'</div>').join('');
 }
 function redraw(){if(!frame)frame=requestAnimationFrame(draw)}
 function view(angle){pitch=angle;yaw=0;zoom=1;redraw()}
 $('reset').onclick=()=>view(.93);$('topview').onclick=()=>view(Math.PI/2);$('side').onclick=()=>view(0);
-solo.onchange=select.onchange=()=>{zoom=1;redraw()};arrows.onchange=redraw;
+select.onchange=()=>{updateOptions();zoom=1;redraw()};
+solo.onchange=()=>{zoom=1;redraw()};
+candidate.onchange=arrows.onchange=redraw;
 cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,yaw,pitch]};
 cv.onpointermove=e=>{
  if(!drag)return;
@@ -142,7 +188,7 @@ cv.onpointermove=e=>{
 cv.onpointerup=e=>{
  if(drag&&Math.hypot(e.clientX-drag[0],e.clientY-drag[1])<4&&hit){
   const id=hit[Math.floor(e.offsetY)*cv.width+Math.floor(e.offsetX)];
-  if(id>=0){select.value=String(id);redraw()}
+  if(id>=0){select.value=String(id);updateOptions();redraw()}
  }
  drag=null;
 };
@@ -156,6 +202,10 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('scene', type=Path, nargs='?')
     parser.add_argument('--out', type=Path, default=Path('cap-viewer.html'))
+    parser.add_argument('--radius-mm', type=float, default=5.0)
+    parser.add_argument('--separation-px', type=float, default=15.0)
+    parser.add_argument('--count', type=int, choices=range(1, 27), default=5)
+    parser.add_argument('--export', type=Path, help='Optional JSON of world-frame candidates')
     args = parser.parse_args()
     scene = args.scene
     if scene is None:
@@ -163,6 +213,13 @@ if __name__ == '__main__':
         if len(scenes) != 1:
             parser.error('Specify one scene folder containing cap_*.npz')
         scene = scenes[0]
-    caps = load_scene(scene)
+    caps = load_scene(scene, args.radius_mm, args.count, args.separation_px)
+    total = sum(len(cap['candidates']) for cap in caps)
+    empty = sum(not cap['candidates'] for cap in caps)
+    print(total, 'candidates across', len(caps), 'caps;', empty, 'caps without candidates')
+    if args.export:
+        args.export.parent.mkdir(parents=True, exist_ok=True)
+        results = {cap['id']: cap['candidates'] for cap in caps}
+        args.export.write_text(json.dumps(results, indent=2, allow_nan=False), encoding='utf8')
     args.out.write_text(PAGE.replace('CAP_DATA', json.dumps(caps)), encoding='utf8')
     print(len(caps), 'caps in', args.out.resolve())
