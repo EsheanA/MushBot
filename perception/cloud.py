@@ -20,7 +20,13 @@ def estimate_normal(points, index, k=100):
         raise ValueError("Insufficient local samples")
     point = points[index]
     _, ids = KDTree(points).query(point, k=k)
-    patch = points[ids]
+    return fit_plane(points[ids], point)
+
+
+def fit_plane(patch, point):
+    """Fit a PCA plane and face the normal toward the camera at the origin."""
+    if len(patch) < 3:
+        raise ValueError("Insufficient local samples")
     centered = patch - patch.mean(axis=0)
     covariance = centered.T @ centered / len(patch)
     values, vectors = np.linalg.eigh(covariance)
