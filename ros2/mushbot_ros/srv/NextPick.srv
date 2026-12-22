@@ -1,0 +1,12 @@
+string scene_id
+# Only acknowledge caps that the simulator has deposited.
+uint32[] deposited
+---
+bool ready
+bool found
+string error
+uint32 cap_id
+uint32 candidate_index
+float64 score
+uint32 eligible
+uint32 available_caps
