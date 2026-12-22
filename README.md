@@ -2,6 +2,12 @@
 
 MushBot uses recorded RGB-D images to choose a suction point on a mushroom and simulate moving it to a collection tray. The central question is whether a gripper can approach a visible cap without hitting its neighbours. This is an independent project inspired by 4AG Robotics.
 
+[**Watch the full ROS 2 demo (47 seconds, MP4)**](docs/MushBot-ROS2.mp4?raw=true)
+
+[![A simulated suction gripper lifts a mushroom from a cluster and places it in a tray.](docs/harvest-preview.gif)](docs/MushBot-ROS2.mp4?raw=true)
+
+The C++ planner found 49 possible grasps across 15 of the 32 detected caps. The replay shows how it chose a contact point and checked the remaining options after each of three simulated picks.
+
 ## Fine-tuning the vision model
 
 I started with [Ultralytics YOLO26n-seg](https://docs.ultralytics.com/tasks/segment), an instance segmentation model pretrained on COCO. The [training script](perception/train.py) loads those weights and updates them using M18K images and annotated mushroom outlines. The [dataset configuration](mushroom.yaml) defines two classes, brown button and white button. I trained the baseline for 30 epochs at an image size of 640 pixels with batches of four.
