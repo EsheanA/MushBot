@@ -1,8 +1,6 @@
 # MushBot
 
-I’m building a mushroom harvesting simulation to simulate engineering problems that could arise from the work the company 4AG Robotics does. For example, when several mushrooms grow tightly together, how can a robot find a point on one cap and reach it without disturbing its neighbours?
-
-This is an independent project. I do not currently work for 4AG robotics. I’ve completed the first round of model fine-tuning. The next step is to turn the model’s predictions into 3D picking targets and test them in simulation.
+MushBot uses recorded RGB-D images to choose a suction point on a mushroom and simulate moving it to a collection tray. The central question is whether a gripper can approach a visible cap without hitting its neighbours. This is an independent project inspired by 4AG Robotics.
 
 ## Fine-tuning the vision model
 
@@ -10,11 +8,39 @@ I started with [Ultralytics YOLO26n-seg](https://docs.ultralytics.com/tasks/segm
 
 The model predicts a separate pixel mask for each mushroom, even when several belong to the same class. That matters when two caps overlap in the image. A bounding box can include parts of both caps, while a good mask lets the robot sample depth from just the mushroom it wants to pick.
 
-## Architecture
+## From pixels to a pick
 
-| Stage | Role | Status |
-| --- | --- | --- |
-| Perception | Inspect [RGB images](perception/inspect_image.py) and [depth maps](perception/inspect_depth.py), then fine-tune the segmentation model on RGB images. | Baseline trained |
-| 3D localization | Select a point inside each predicted mask and use the aligned depth map and camera calibration to locate it in 3D. | Planned |
-| Pick planning | Compare candidate targets and choose an approach with enough clearance around nearby mushrooms. | Planned |
-| Simulation | Run the planned approach and measure how close the gripper gets to the target and whether it touches neighbouring caps. | Planned |
+1. **Reconstruct each cap.** Deproject the depth pixels inside each predicted mask, filter statistical outliers and retain the largest connected patch.
+2. **Propose contacts.** Use the distance transform to sample up to five points per cap at least 15 pixels apart. Check the projected cup radius against the mask and fit a local plane with PCA within a 5 mm neighbourhood.
+3. **Check the approach.** Reject tilts above 45°, RMS plane errors above 0.5 mm and intersections between other caps' observed points and the gripper cylinder swept over a straight approach.
+4. **Choose and move.** Rank remaining contacts by flatness (50%), verticality (30%) and edge clearance (20%). Simulate the selected pose, carry the rigidly attached point cloud to its tray slot, release it and rerank the remaining scene.
+
+## Run the simulation
+
+Use Python with NumPy, SciPy, OpenCV, Pillow and Ultralytics. Video export also requires FFmpeg with libx264 on PATH. With the M18K validation data in `data/m18k/valid` and the trained `best.pt` under `runs/segment/baseline_30/weights`, run
+
+```sh
+python check_scene.py --device cpu
+python harvest.py --picks 3
+```
+
+If the filtered predictions already exist, only the second command is needed. It creates `runs/harvest.mp4` and a JSON file with the selected poses and scores. Use `--plan-only` to skip video encoding. If there are multiple scenes, pass the folder containing the desired `cap_*.npz` files as the first argument to `harvest.py`.
+
+To test without the trained weights, run `python check_scene.py --labels` and pass the resulting scene folder from `runs/connected/labels` to the simulator. Run `python -m unittest discover -s tests` for the geometry and motion checks.
+
+## ROS 2 and C++17
+
+The [ROS 2 replay](ros2/README.md) connects Python perception and simulation nodes to a C++17 grasp planner. Run `bash ros2/run.sh` with Docker Desktop and filtered predictions available. The original Python-only video workflow remains independent.
+
+After a verified ROS 2 run, use the Mac Python environment from the project root to render the saved decisions.
+
+```sh
+python render_ros.py
+open runs/ros-harvest.mp4
+```
+
+The replay uses the targets, scores and release poses from `runs/ros-picks.json`. It reconstructs the contact geometry from the same filtered scene and animates the motion with the simulator. The log contains no frame-by-frame telemetry. If you have several scenes, pass the original scene folder to `render_ros.py`. Use `--log` and `--out` to choose different input and output paths.
+
+## Scope
+
+The camera scale and intrinsics are illustrative defaults. Only the straight gripper approach is checked against visible neighbouring points. Hidden surfaces, the full arm and the carried cap's path are outside that check. The simulation assumes rigid attachment and release, and reuses one recorded scene. Scores express preferences and cannot predict physical harvest success.
